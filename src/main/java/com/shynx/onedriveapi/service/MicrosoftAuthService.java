@@ -2,6 +2,7 @@ package com.shynx.onedriveapi.service;
 
 import com.shynx.onedriveapi.config.MicrosoftGraphProperties;
 import com.shynx.onedriveapi.dto.MicrosoftTokenResponse;
+import com.shynx.onedriveapi.model.MicrosoftStoredToken;
 import com.shynx.onedriveapi.model.PendingAuthorization;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -80,7 +81,9 @@ public class MicrosoftAuthService {
             throw new IllegalStateException("A Microsoft não retornou os tokens esperados.");
         }
 
-        tokenStore.save(tokenResponse);
+        MicrosoftStoredToken storedToken = new MicrosoftStoredToken(tokenResponse.tokenType(), tokenResponse.scope(), tokenResponse.accessToken(), tokenResponse.refreshToken(), Instant.now().plusSeconds(tokenResponse.expiresIn()));
+
+		tokenStore.save(storedToken);
     }
 
     public boolean isConnected() {

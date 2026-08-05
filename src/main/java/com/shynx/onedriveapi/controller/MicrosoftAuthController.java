@@ -1,6 +1,8 @@
 package com.shynx.onedriveapi.controller;
 
+import com.shynx.onedriveapi.client.MicrosoftGraphClient;
 import com.shynx.onedriveapi.dto.MicrosoftConnectionResponse;
+import com.shynx.onedriveapi.dto.OneDriveInfoResponse;
 import com.shynx.onedriveapi.service.MicrosoftAuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,10 +18,12 @@ import java.net.URI;
 
 public class MicrosoftAuthController {
     private final MicrosoftAuthService microsoftAuthService;
+	private final MicrosoftGraphClient microsoftGraphClient;
 
-    public MicrosoftAuthController(MicrosoftAuthService microsoftAuthService) {
-        this.microsoftAuthService = microsoftAuthService;
-    }
+	public MicrosoftAuthController(MicrosoftAuthService microsoftAuthService, MicrosoftGraphClient microsoftGraphClient) {
+		this.microsoftAuthService = microsoftAuthService;
+		this.microsoftGraphClient = microsoftGraphClient;
+	}
 
     @GetMapping
     @Operation(summary = "Iniciar autorização da conta Microsoft")
@@ -48,4 +52,10 @@ public class MicrosoftAuthController {
 
         return ResponseEntity.ok(new MicrosoftConnectionResponse(connected, message));
     }
+
+	@GetMapping("/drive")
+	@Operation(summary = "Verificar a conexão real com o OneDrive")
+	public ResponseEntity<OneDriveInfoResponse> drive() {
+		return ResponseEntity.ok(microsoftGraphClient.getDriveInfo());
+	}
 }
