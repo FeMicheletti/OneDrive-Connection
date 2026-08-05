@@ -18,3 +18,7 @@ microsoft:
         tenant-id: ${MICROSOFT_TENANT_ID:consumers}
         redirect-uri: ${MICROSOFT_REDIRECT_URI:http://localhost:8080/api/v1/auth/microsoft/callback}
         token-file: ${MICROSOFT_TOKEN_FILE:./data/microsoft-tokens.json}
+        root-folder: ${MICROSOFT_ROOT_FOLDER:api-onedrive}
+storage:
+    security:
+        api-key: ${STORAGE_API_KEY}

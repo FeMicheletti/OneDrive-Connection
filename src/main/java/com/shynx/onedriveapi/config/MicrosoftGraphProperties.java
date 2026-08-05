@@ -8,5 +8,6 @@ public record MicrosoftGraphProperties(
 	String clientSecret,
 	String tenantId,
 	String redirectUri,
-	String tokenFile
+	String tokenFile,
+	String rootFolder
 ) { }
