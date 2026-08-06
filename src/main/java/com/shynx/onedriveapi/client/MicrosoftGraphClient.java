@@ -43,7 +43,7 @@ public class MicrosoftGraphClient {
 
 		this.restClient = restClientBuilder.baseUrl(GRAPH_BASE_URL).build();
 
-		this.httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(15)).build();
+		this.httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(15)).build();
 	}
 
     public OneDriveInfoResponse getDriveInfo() {
@@ -170,7 +170,10 @@ public class MicrosoftGraphClient {
 
 		try {
 			HttpResponse<InputStream> graphResponse = httpClient.send(graphRequest, HttpResponse.BodyHandlers.ofInputStream());
+
 			int status = graphResponse.statusCode();
+
+			log.info("Graph content response: status={}, hasLocation={}, clientRequestId={}", status, graphResponse.headers().firstValue(HttpHeaders.LOCATION).isPresent(), clientRequestId);
 
 			String graphRequestId = graphResponse.headers().firstValue("request-id").orElse("não informado");
 			String graphResponseDate = graphResponse.headers().firstValue(HttpHeaders.DATE).orElse("não informado");
