@@ -185,6 +185,8 @@ public class MicrosoftGraphClient {
 				HttpRequest fileRequest = HttpRequest.newBuilder()
 					.uri(URI.create(location))
 					.timeout(Duration.ofMinutes(2))
+					.header(HttpHeaders.USER_AGENT, "Mozilla/5.0 OneDriveStorageApi/1.0")
+					.header(HttpHeaders.ACCEPT, "*/*")
 					.GET()
 					.build();
 
@@ -197,7 +199,11 @@ public class MicrosoftGraphClient {
 
 				if (fileStatus < 200 || fileStatus >= 300) {
 					fileResponse.body().close();
-					throw new IllegalStateException("A Microsoft não retornou o arquivo. Status: " + fileStatus);
+
+					URI locationUri = URI.create(location);
+					String wwwAuthenticate = fileResponse.headers().firstValue(HttpHeaders.WWW_AUTHENTICATE).orElse("não informado");
+
+					throw new IllegalStateException("A Microsoft não retornou o arquivo. " + "Status: " + fileStatus + ", host: " + locationUri.getHost() + ", www-authenticate: " + wwwAuthenticate);
 				}
 
 				return new OneDriveDownload(fileResponse.body(), metadata.name(), contentType, contentLength);
