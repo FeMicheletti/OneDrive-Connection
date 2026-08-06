@@ -15,7 +15,6 @@ import org.springframework.web.multipart.MultipartFile;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,8 +33,8 @@ public class MicrosoftGraphClient {
     private final MicrosoftTokenService tokenService;
     private final RestClient restClient;
 	private final MicrosoftGraphProperties properties;
-	private final HttpClient httpClient;private static final Logger log = LoggerFactory.getLogger(MicrosoftGraphClient.class);
-	private static final int MAX_ERROR_BODY_SIZE = 16 * 1024;
+	private final HttpClient httpClient;
+	private static final Logger log = LoggerFactory.getLogger(MicrosoftGraphClient.class);
 
 	public MicrosoftGraphClient(MicrosoftTokenService tokenService, MicrosoftGraphProperties properties, RestClient.Builder restClientBuilder) {
 		this.tokenService = tokenService;
@@ -105,7 +104,7 @@ public class MicrosoftGraphClient {
 			.get()
 			.uri(uriBuilder -> uriBuilder
 				.path("/me/drive/root:/{path}:")
-				.queryParam("$select", "id,name,size,webUrl,file,parentReference,@microsoft.graph.downloadUrl")
+				.queryParam("$select", "id,name,size,webUrl,file,parentReference")
 				.build(encodedPath)
 			)
 			.header(HttpHeaders.AUTHORIZATION, bearerToken())
@@ -176,7 +175,6 @@ public class MicrosoftGraphClient {
 			log.info("Graph content response: status={}, hasLocation={}, clientRequestId={}", status, graphResponse.headers().firstValue(HttpHeaders.LOCATION).isPresent(), clientRequestId);
 
 			String graphRequestId = graphResponse.headers().firstValue("request-id").orElse("não informado");
-			String graphResponseDate = graphResponse.headers().firstValue(HttpHeaders.DATE).orElse("não informado");
 
 			String contentType = metadata.file() != null && metadata.file().mimeType() != null ? metadata.file().mimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE;
 
@@ -194,11 +192,12 @@ public class MicrosoftGraphClient {
 			*/
 			if (status >= 300 && status < 400) {
 				String location = graphResponse.headers().firstValue(HttpHeaders.LOCATION).orElseThrow(() -> new IllegalStateException("A Microsoft não retornou a URL temporária do arquivo."));
+				URI redirectUri = validateRedirectUri(location);
 
 				graphResponse.body().close();
 
 				HttpRequest fileRequest = HttpRequest.newBuilder()
-					.uri(URI.create(location))
+					.uri(redirectUri)
 					.timeout(Duration.ofMinutes(2))
 					.header(HttpHeaders.USER_AGENT, "Mozilla/5.0 OneDriveStorageApi/1.0")
 					.header(HttpHeaders.ACCEPT, "*/*")
@@ -213,34 +212,13 @@ public class MicrosoftGraphClient {
 				int fileStatus = fileResponse.statusCode();
 
 				if (fileStatus < 200 || fileStatus >= 300) {
-					URI redirectUri = URI.create(location);
-
-					String responseBody = readErrorBody(fileResponse.body());
-
-					String contentTypeHeader = fileResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("não informado");
-					String wwwAuthenticate = fileResponse.headers().firstValue(HttpHeaders.WWW_AUTHENTICATE).orElse("não informado");
-					String server = fileResponse.headers().firstValue(HttpHeaders.SERVER).orElse("não informado");
-					String responseDate = fileResponse.headers().firstValue(HttpHeaders.DATE).orElse("não informado");
 					String xMsRequestId = fileResponse.headers().firstValue("x-ms-request-id").orElse("não informado");
 					String xMsEdgeRef = fileResponse.headers().firstValue("x-msedge-ref").orElse("não informado");
 
-					log.error(
-						"""
-						OneDrive preauthenticated download failed:
-						status={}
-						redirectHost={}
-						clientRequestId={}
-						graphRequestId={}
-						graphResponseDate={}
-						responseDate={}
-						contentType={}
-						server={}
-						wwwAuthenticate={}
-						xMsRequestId={}
-						xMsEdgeRef={}
-						responseBody={}
-						""",
-						fileStatus, redirectUri.getHost(), clientRequestId, graphRequestId, graphResponseDate, responseDate, contentTypeHeader, server, wwwAuthenticate, xMsRequestId, xMsEdgeRef, responseBody
+					fileResponse.body().close();
+
+					log.error("OneDrive download failed: status={}, host={}, clientRequestId={}, graphRequestId={}, xMsRequestId={}, xMsEdgeRef={}", 
+						fileStatus, redirectUri.getHost(), clientRequestId, graphRequestId, xMsRequestId, xMsEdgeRef
 					);
 
 					throw new IllegalStateException("A Microsoft recusou o download do arquivo. " + "Status: " + fileStatus + ". Referência: " + clientRequestId);
@@ -260,15 +238,17 @@ public class MicrosoftGraphClient {
 		}
 	}
 
-	private String readErrorBody(InputStream inputStream) {
-		try (inputStream) {
-			byte[] bytes = inputStream.readNBytes(MAX_ERROR_BODY_SIZE);
+	private URI validateRedirectUri(String location) {
+		final URI uri;
 
-			String body = new String(bytes, StandardCharsets.UTF_8);
-
-			return body.replaceAll("[\\r\\n]+", " ").trim();
-		} catch (IOException exception) {
-			return "Não foi possível ler o corpo da resposta: " + exception.getMessage();
+		try {
+			uri = URI.create(location);
+		} catch (IllegalArgumentException exception) {
+			throw new IllegalStateException("A Microsoft retornou uma URL de download inválida.", exception);
 		}
+
+		if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) throw new IllegalStateException("A Microsoft retornou uma URL de download não permitida.");
+
+		return uri;
 	}
 }
