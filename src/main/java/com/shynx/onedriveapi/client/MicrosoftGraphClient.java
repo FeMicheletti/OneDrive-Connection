@@ -148,40 +148,63 @@ public class MicrosoftGraphClient {
 		String normalizedPath = OneDrivePathUtils.normalize(path);
 		String encodedPath = resolveEncodedPath(normalizedPath);
 
-		/*
-		* Buscamos os metadados para devolver nome, MIME type e tamanho
-		* corretos na resposta da nossa própria API.
-		*/
 		OneDriveFileResponse metadata = getFile(normalizedPath);
 
-		URI downloadUri = URI.create(GRAPH_BASE_URL + "/me/drive/root:/" + encodedPath + ":/content");
+		URI graphContentUri = URI.create(GRAPH_BASE_URL + "/me/drive/root:/" + encodedPath + ":/content");
 
-		HttpRequest request = HttpRequest.newBuilder()
-			.uri(downloadUri)
+		HttpRequest graphRequest = HttpRequest.newBuilder()
+			.uri(graphContentUri)
 			.timeout(Duration.ofMinutes(2))
 			.header(HttpHeaders.AUTHORIZATION, bearerToken())
 			.GET()
 			.build();
 
 		try {
-			HttpResponse<InputStream> response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-
-			if (response.statusCode() < 200 || response.statusCode() >= 300) {
-				response.body().close();
-
-				throw new IllegalStateException("A Microsoft não retornou o arquivo. Status: " + response.statusCode());
-			}
+			HttpResponse<InputStream> graphResponse = httpClient.send(graphRequest, HttpResponse.BodyHandlers.ofInputStream());
+			int status = graphResponse.statusCode();
 
 			String contentType = metadata.file() != null && metadata.file().mimeType() != null ? metadata.file().mimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE;
 
 			long contentLength = metadata.size() != null ? metadata.size() : -1L;
 
-			return new OneDriveDownload(
-				response.body(),
-				metadata.name(),
-				contentType,
-				contentLength
-			);
+			/*
+			* Em alguns casos, o Graph já devolve diretamente
+			* o conteúdo do arquivo com status 200.
+			*/
+			if (status >= 200 && status < 300) return new OneDriveDownload(graphResponse.body(), metadata.name(), contentType, contentLength);
+
+			/*
+			* Fluxo documentado: o Graph devolve redirect
+			* para uma URL temporária pré-autenticada.
+			*/
+			if (status >= 300 && status < 400) {
+				String location = graphResponse.headers().firstValue(HttpHeaders.LOCATION).orElseThrow(() -> new IllegalStateException("A Microsoft não retornou a URL temporária do arquivo."));
+
+				graphResponse.body().close();
+
+				HttpRequest fileRequest = HttpRequest.newBuilder()
+					.uri(URI.create(location))
+					.timeout(Duration.ofMinutes(2))
+					.GET()
+					.build();
+
+				HttpResponse<InputStream> fileResponse = httpClient.send(
+					fileRequest,
+					HttpResponse.BodyHandlers.ofInputStream()
+				);
+
+				int fileStatus = fileResponse.statusCode();
+
+				if (fileStatus < 200 || fileStatus >= 300) {
+					fileResponse.body().close();
+					throw new IllegalStateException("A Microsoft não retornou o arquivo. Status: " + fileStatus);
+				}
+
+				return new OneDriveDownload(fileResponse.body(), metadata.name(), contentType, contentLength);
+			}
+			graphResponse.body().close();
+
+			throw new IllegalStateException("A Microsoft não retornou o arquivo. Status: " + status);
 		} catch (InterruptedException exception) {
 			Thread.currentThread().interrupt();
 
