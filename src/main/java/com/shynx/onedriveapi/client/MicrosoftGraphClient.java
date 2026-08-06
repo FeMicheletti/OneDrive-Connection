@@ -12,7 +12,11 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -20,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+
 
 @Component
 public class MicrosoftGraphClient {
@@ -29,7 +34,8 @@ public class MicrosoftGraphClient {
     private final MicrosoftTokenService tokenService;
     private final RestClient restClient;
 	private final MicrosoftGraphProperties properties;
-	private final HttpClient httpClient;
+	private final HttpClient httpClient;private static final Logger log = LoggerFactory.getLogger(MicrosoftGraphClient.class);
+	private static final int MAX_ERROR_BODY_SIZE = 16 * 1024;
 
 	public MicrosoftGraphClient(MicrosoftTokenService tokenService, MicrosoftGraphProperties properties, RestClient.Builder restClientBuilder) {
 		this.tokenService = tokenService;
@@ -152,16 +158,22 @@ public class MicrosoftGraphClient {
 
 		URI graphContentUri = URI.create(GRAPH_BASE_URL + "/me/drive/root:/" + encodedPath + ":/content");
 
+		String clientRequestId = UUID.randomUUID().toString();
+
 		HttpRequest graphRequest = HttpRequest.newBuilder()
 			.uri(graphContentUri)
 			.timeout(Duration.ofMinutes(2))
 			.header(HttpHeaders.AUTHORIZATION, bearerToken())
+			.header("client-request-id", clientRequestId)
 			.GET()
 			.build();
 
 		try {
 			HttpResponse<InputStream> graphResponse = httpClient.send(graphRequest, HttpResponse.BodyHandlers.ofInputStream());
 			int status = graphResponse.statusCode();
+
+			String graphRequestId = graphResponse.headers().firstValue("request-id").orElse("não informado");
+			String graphResponseDate = graphResponse.headers().firstValue(HttpHeaders.DATE).orElse("não informado");
 
 			String contentType = metadata.file() != null && metadata.file().mimeType() != null ? metadata.file().mimeType() : MediaType.APPLICATION_OCTET_STREAM_VALUE;
 
@@ -198,12 +210,37 @@ public class MicrosoftGraphClient {
 				int fileStatus = fileResponse.statusCode();
 
 				if (fileStatus < 200 || fileStatus >= 300) {
-					fileResponse.body().close();
+					URI redirectUri = URI.create(location);
 
-					URI locationUri = URI.create(location);
+					String responseBody = readErrorBody(fileResponse.body());
+
+					String contentTypeHeader = fileResponse.headers().firstValue(HttpHeaders.CONTENT_TYPE).orElse("não informado");
 					String wwwAuthenticate = fileResponse.headers().firstValue(HttpHeaders.WWW_AUTHENTICATE).orElse("não informado");
+					String server = fileResponse.headers().firstValue(HttpHeaders.SERVER).orElse("não informado");
+					String responseDate = fileResponse.headers().firstValue(HttpHeaders.DATE).orElse("não informado");
+					String xMsRequestId = fileResponse.headers().firstValue("x-ms-request-id").orElse("não informado");
+					String xMsEdgeRef = fileResponse.headers().firstValue("x-msedge-ref").orElse("não informado");
 
-					throw new IllegalStateException("A Microsoft não retornou o arquivo. " + "Status: " + fileStatus + ", host: " + locationUri.getHost() + ", www-authenticate: " + wwwAuthenticate);
+					log.error(
+						"""
+						OneDrive preauthenticated download failed:
+						status={}
+						redirectHost={}
+						clientRequestId={}
+						graphRequestId={}
+						graphResponseDate={}
+						responseDate={}
+						contentType={}
+						server={}
+						wwwAuthenticate={}
+						xMsRequestId={}
+						xMsEdgeRef={}
+						responseBody={}
+						""",
+						fileStatus, redirectUri.getHost(), clientRequestId, graphRequestId, graphResponseDate, responseDate, contentTypeHeader, server, wwwAuthenticate, xMsRequestId, xMsEdgeRef, responseBody
+					);
+
+					throw new IllegalStateException("A Microsoft recusou o download do arquivo. " + "Status: " + fileStatus + ". Referência: " + clientRequestId);
 				}
 
 				return new OneDriveDownload(fileResponse.body(), metadata.name(), contentType, contentLength);
@@ -217,6 +254,18 @@ public class MicrosoftGraphClient {
 			throw new IllegalStateException("O download do arquivo foi interrompido.", exception);
 		} catch (IOException exception) {
 			throw new IllegalStateException("Não foi possível baixar o arquivo do OneDrive.", exception);
+		}
+	}
+
+	private String readErrorBody(InputStream inputStream) {
+		try (inputStream) {
+			byte[] bytes = inputStream.readNBytes(MAX_ERROR_BODY_SIZE);
+
+			String body = new String(bytes, StandardCharsets.UTF_8);
+
+			return body.replaceAll("[\\r\\n]+", " ").trim();
+		} catch (IOException exception) {
+			return "Não foi possível ler o corpo da resposta: " + exception.getMessage();
 		}
 	}
 }
