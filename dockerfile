@@ -17,6 +17,11 @@ WORKDIR /app
 
 COPY --from=builder /app/target/onedrive-api-0.0.1-SNAPSHOT.jar /app/app.jar
 
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+
+RUN chmod +x /app/docker-entrypoint.sh \
+    && mkdir -p /app/data
+
 EXPOSE 8080
 
-ENTRYPOINT ["sh", "-c", "export STORAGE_SECURITY_APIKEY=\"${STORAGE_API_KEY:?STORAGE_API_KEY is required}\"; exec java -jar /app/app.jar"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
