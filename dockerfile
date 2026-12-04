@@ -10,16 +10,16 @@ COPY . .
 
 RUN mvn -B clean package -DskipTests
 
+# Valida se a configuração está dentro do JAR
+RUN jar tf target/onedrive-api-0.0.1-SNAPSHOT.jar \
+    | grep -E '^BOOT-INF/classes/application\.(yml|yaml|properties)$'
+
 # Production
 FROM eclipse-temurin:21-jre-jammy AS runner
 
 WORKDIR /app
 
-COPY --from=builder /app/target/*.jar /app/app.jar
-
-COPY --from=builder /app/src/main/resources/application.yml /app/config/application.yml
-
-ENV SPRING_CONFIG_ADDITIONAL_LOCATION=file:/app/config/
+COPY --from=builder /app/target/onedrive-api-0.0.1-SNAPSHOT.jar /app/app.jar
 
 EXPOSE 8080
 
