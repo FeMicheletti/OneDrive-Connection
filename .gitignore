@@ -44,3 +44,5 @@ node_modules
 /.kotlin/
 data/
 *.tmp
+!src/main/resources/application.yml
+!src/main/resources/application.yaml
